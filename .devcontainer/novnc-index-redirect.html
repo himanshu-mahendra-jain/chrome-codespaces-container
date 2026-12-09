@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Google Chrome</title>
+    <!--
+        The Containerfile installs this file as noVNC's index.html. noVNC has
+        no index page of its own, and without one the port shows a list of
+        files.
+
+        This page forwards the browser to vnc.html, the noVNC client. The
+        parameters make the client connect without a click (autoconnect),
+        connect again when an open connection drops (reconnect), and resize
+        the desktop to fit the browser window (resize=remote).
+    -->
+    <meta http-equiv="refresh" content="0; url=vnc.html?autoconnect=1&amp;reconnect=1&amp;resize=remote">
+</head>
+<body>
+    <p><a href="vnc.html?autoconnect=1&amp;reconnect=1&amp;resize=remote">Open Google Chrome</a></p>
+</body>
+</html>

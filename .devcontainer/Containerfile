@@ -1,54 +1,123 @@
-FROM debian:stable-slim
+# BASE_IMAGE names the image that the final stage starts from. With the
+# default, that is the "base" stage of this file, so a plain build needs no
+# other image. devcontainer.json sets it to the image that the GitHub Actions
+# workflow publishes from that stage, so that a codespace downloads the Debian
+# packages already installed, which is faster than installing them.
+#
+# The published image is used as the starting image and not as a build cache
+# (cacheFrom), because Docker only accepts a build cache written by a Docker
+# version that records it the same way, and the Docker version that builds a
+# codespace can differ from the one that publishes the image.
+ARG BASE_IMAGE=base
 
-# Define environment variables
+# The "base" stage installs the Debian packages and creates the chromer user.
+# The GitHub Actions workflow publishes this stage to ghcr.io, so that a
+# codespace can download it instead of building it. Chrome is installed in
+# the next stage, because Google's terms don't allow others to redistribute it.
+FROM debian:stable-slim AS base
+
 ARG DEBIAN_FRONTEND=noninteractive
 
-COPY ./start.sh /usr/local/bin/start.sh
-COPY ./chrome_policies.json /tmp/chrome_policies.json
-
+# The upgrade applies the security fixes that Debian has released since it
+# built the debian:stable-slim image. "apt-get install" alone leaves the
+# packages that come with that image, such as libc6, at the image's versions.
+# No package has a fixed version either, so that each build installs the
+# current ones.
 RUN apt-get update \
+    && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
     dbus-x11 \
     fonts-noto \
+    fonts-noto-cjk \
+    fonts-noto-color-emoji \
     git \
-    gnupg \
     novnc \
     openbox \
     sudo \
     tigervnc-standalone-server \
-    tigervnc-tools \
     unzip \
     websockify \
     xterm \
     zip \
-    # Make Start Script executable
-    && chmod +x /usr/local/bin/start.sh \
-    # Install Google Chrome
-    && curl -fsSL https://dl.google.com/linux/linux_signing_key.pub | gpg --dearmor -o /etc/apt/keyrings/google-archive-keyring.gpg \
-    && echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/google-archive-keyring.gpg] http://dl.google.com/linux/chrome/deb/ stable main" | tee /etc/apt/sources.list.d/google-chrome.list \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends google-chrome-stable \
-    && mv /usr/bin/google-chrome-stable /usr/bin/google-chrome-stable.real \
-    && printf '#!/bin/bash\nexec /usr/bin/google-chrome-stable.real --no-sandbox "$@"\n' >/usr/bin/google-chrome-stable \
-    && chmod +x /usr/bin/google-chrome-stable \
-    # Copy Google Chrome Policy
-    && mkdir -p /etc/opt/chrome/policies/managed \
-    && mv /tmp/chrome_policies.json /etc/opt/chrome/policies/managed/chrome_policies.json \
-    && chmod 644 /etc/opt/chrome/policies/managed/chrome_policies.json \
-    # Clean up
-    && apt-get autoremove -y \
     && apt-get clean \
-    && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
+    && rm -rf /var/lib/apt/lists/*
 
+# chromer may use sudo without a password, so that the person using the
+# codespace can install packages or update Chrome. The account has no
+# password that sudo could ask for.
 RUN groupadd --gid 1000 chromer \
     && useradd --uid 1000 --gid chromer --shell /bin/bash -m chromer \
     && echo "chromer ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/chromer-sudo \
     && chmod 0440 /etc/sudoers.d/chromer-sudo
 
+# The final stage installs Chrome and then copies in this project's files.
+# The files come last so that changing one of them rebuilds only the COPY
+# steps, and Docker reuses the Chrome layer from its cache.
+FROM ${BASE_IMAGE}
+
+ARG DEBIAN_FRONTEND=noninteractive
+
+# Chrome's sandbox needs kernel features that a container doesn't get by
+# default, and Chrome fails to start without them. This step therefore puts a
+# wrapper at /usr/bin/google-chrome-stable that starts the real Chrome with
+# --no-sandbox.
+#
+# dpkg-divert makes the package install its own launcher under the name
+# google-chrome-stable.real. Without the diversion, reinstalling or updating
+# the package would overwrite the wrapper. The wrapper is written before the
+# install because the package's setup script fails if
+# /usr/bin/google-chrome-stable does not exist.
+#
+# The package also installs two menu entries, google-chrome.desktop and a copy
+# named com.google.Chrome.desktop. The copy is marked NoDisplay=true so that
+# menus skip it, but obamenu, which builds Openbox's Applications menu,
+# ignores that mark and lists Chrome twice. The second diversion makes the
+# package install the copy under a name that does not end in ".desktop", and
+# obamenu reads only files with that ending.
+#
+# Google publishes its signing key as text, and apt reads a text key when the
+# file name ends in ".asc", so the key is saved as downloaded and the image
+# needs no gnupg to convert it. curl retries the download because a build that
+# fails leaves a new codespace in recovery mode.
+#
+# Chrome's version is left open so that each build installs the current
+# release.
+RUN curl -fsSL --retry 3 -o /etc/apt/keyrings/google-linux-signing-key.asc \
+    https://dl.google.com/linux/linux_signing_key.pub \
+    && echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/google-linux-signing-key.asc] https://dl.google.com/linux/chrome/deb/ stable main" \
+    > /etc/apt/sources.list.d/google-chrome.list \
+    && dpkg-divert --add --rename \
+    --divert /usr/bin/google-chrome-stable.real /usr/bin/google-chrome-stable \
+    && printf '#!/bin/bash\nexec /usr/bin/google-chrome-stable.real --no-sandbox "$@"\n' \
+    > /usr/bin/google-chrome-stable \
+    && chmod +x /usr/bin/google-chrome-stable \
+    && dpkg-divert --add --rename \
+    --divert /usr/share/applications/com.google.Chrome.desktop.not-listed \
+    /usr/share/applications/com.google.Chrome.desktop \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends google-chrome-stable \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --chmod=755 start.sh /usr/local/bin/start.sh
+
+# Create the policy directory before copying the file into it. When COPY
+# --chmod=644 has to create a directory, some BuildKit versions give that
+# directory mode 644 as well, and Chrome then cannot read the file in it.
+RUN mkdir -p /etc/opt/chrome/policies/managed
+
+# Chrome enforces the policies in this directory, and they show as locked in
+# its settings.
+COPY --chmod=644 chrome_policies.json /etc/opt/chrome/policies/managed/
+COPY --chmod=644 novnc-index-redirect.html /usr/share/novnc/index.html
+COPY --chmod=644 openbox-autostart-chrome.sh /etc/xdg/openbox/autostart
+
 USER chromer
 
 ENV LANG=C.UTF-8
 
-CMD ["/bin/sh", "-c", "/usr/local/bin/start.sh > /tmp/start.log 2>&1 & exec sleep infinity"]
+# start.sh is the container's main process. It keeps running until the
+# container is stopped, and that is what keeps the container up.
+CMD ["/usr/local/bin/start.sh"]
