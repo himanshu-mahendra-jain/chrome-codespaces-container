@@ -2,7 +2,10 @@
     "name": "Google Chrome",
     "build": {
         "dockerfile": "./Containerfile",
-        "context": "."
+        "context": ".",
+        "args": {
+            "BASE_IMAGE": "ghcr.io/himanshu-mahendra-jain/chrome-codespaces-container:base"
+        }
     },
     "overrideCommand": false,
     "init": true,

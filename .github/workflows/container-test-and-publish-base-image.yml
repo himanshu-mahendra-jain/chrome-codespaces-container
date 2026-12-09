@@ -1,0 +1,177 @@
+# Checks the scripts and the Containerfile, builds the dev container and runs
+# the smoke test against it.
+#
+# On main, a run that passes also pushes the "base" stage of the Containerfile
+# to ghcr.io. devcontainer.json names that image as the build argument
+# BASE_IMAGE, so that a codespace downloads the stage and does not build it.
+# The push is skipped when that name is not an image of the repository the
+# run belongs to, as in a fork.
+#
+# The "base" stage contains no Chrome, and Chrome is never pushed, because
+# Google's terms don't allow others to redistribute it. Every build downloads
+# Chrome from Google.
+
+name: Container test and base image publish
+
+on:
+  pull_request:
+    paths:
+      - .devcontainer/**
+      - tests/**
+      - .github/workflows/container-test-and-publish-base-image.yml
+  push:
+    branches:
+      - main
+    paths:
+      - .devcontainer/**
+      - tests/**
+      - .github/workflows/container-test-and-publish-base-image.yml
+  # This runs once a week, even when nothing has changed. It rebuilds the
+  # pushed image with Debian's current security updates, and it shows when a
+  # new Chrome or Debian release breaks the build.
+  schedule:
+    - cron: "17 6 * * 3"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# bash is named explicitly because GitHub then runs it with pipefail, so a
+# step fails when any command in a pipe fails. With no shell named, only the
+# last command of a pipe is checked.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # No later step uses git, so the checkout does not leave the job's token
+      # in the git configuration.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the shell scripts
+        run: |
+          shellcheck .devcontainer/start.sh tests/container-smoke-test.sh
+          shellcheck --shell=sh .devcontainer/openbox-autostart-chrome.sh
+
+      - name: Check the Containerfile
+        run: docker build --check --file .devcontainer/Containerfile .devcontainer
+
+      - name: Check that the JSON files parse
+        run: jq empty .devcontainer/*.json
+
+  test-and-publish:
+    # The job waits for lint so that a run whose lint fails publishes nothing.
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # The job needs this permission to push the image to ghcr.io. Only the
+      # last two steps use it, and they run only on main, never for a pull
+      # request.
+      packages: write
+    steps:
+      # No later step uses git, so the checkout does not leave the job's token
+      # in the git configuration.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The base image is built, tested and pushed under the name that
+      # devcontainer.json passes to the dev container build. A codespace
+      # downloads the image by that name, so the name is read from the file
+      # and not written a second time here.
+      - name: Read the base image name from devcontainer.json
+        run: |
+          base_image="$(jq -er '.build.args.BASE_IMAGE' .devcontainer/devcontainer.json)"
+          echo "BASE_IMAGE=$base_image" >> "$GITHUB_ENV"
+
+      # The base stage is built with no cache so that its packages are
+      # current. Docker uses a local image before it looks in a registry, so
+      # the next step builds the dev container on this image and not on the
+      # one that an earlier run pushed.
+      - name: Build the base stage
+        run: |
+          docker buildx build --progress=plain --pull --no-cache \
+            --target base --tag "$BASE_IMAGE" \
+            --file .devcontainer/Containerfile .devcontainer
+
+      # The CLI's version is fixed so that a new release cannot change a run.
+      # Dependabot does not update it, so it is raised by hand.
+      - name: Start the dev container
+        run: |
+          npx --yes @devcontainers/cli@0.92.0 up --workspace-folder . | tee "$RUNNER_TEMP/up.json"
+          echo "CONTAINER_ID=$(tail -n 1 "$RUNNER_TEMP/up.json" | jq -r .containerId)" >> "$GITHUB_ENV"
+
+      # The image pushed at the end must be the one the smoke test checked.
+      # This step fails if the dev container's first layers are not the
+      # layers of the base image built above, which would mean that Docker
+      # took the base image from the registry.
+      - name: Check that the dev container is built on this run's base image
+        run: |
+          base_layers="$(docker image inspect --format '{{join .RootFS.Layers " "}}' "$BASE_IMAGE")"
+          container_image="$(docker inspect --format '{{.Image}}' "$CONTAINER_ID")"
+          container_layers="$(docker image inspect --format '{{join .RootFS.Layers " "}}' "$container_image")"
+          case "$container_layers " in
+            "$base_layers "*) echo "The dev container starts with the layers of $BASE_IMAGE." ;;
+            *) echo "The dev container does not start with the layers of $BASE_IMAGE."; exit 1 ;;
+          esac
+
+      - name: Run the smoke test
+        run: tests/container-smoke-test.sh "$CONTAINER_ID"
+
+      - name: Show the start log
+        if: failure()
+        run: docker exec "$CONTAINER_ID" cat /tmp/start.log || true
+
+      # A fork has the same devcontainer.json, so its BASE_IMAGE names the
+      # image of the repository it was forked from, and the fork's token is
+      # not allowed to push there. The image is therefore pushed only when its
+      # name is ghcr.io/<owner>/<repository> of the repository this run
+      # belongs to. GitHub spells the owner the way the account does, and
+      # image names are lower case, so the repository name is lowered before
+      # the comparison.
+      - name: Decide whether to publish the base image
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          own_image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          case "$BASE_IMAGE" in
+            "$own_image" | "$own_image":*)
+              echo "PUBLISH_BASE_IMAGE=true" >> "$GITHUB_ENV"
+              ;;
+            *)
+              echo "$BASE_IMAGE is not an image of this repository ($own_image), so it is not pushed."
+              ;;
+          esac
+
+      - name: Log in to ghcr.io
+        if: env.PUBLISH_BASE_IMAGE == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      # ghcr.io can refuse the first push to a package that does not exist
+      # yet, so a failed push is retried.
+      - name: Publish the base image
+        if: env.PUBLISH_BASE_IMAGE == 'true'
+        run: |
+          for attempt in 1 2 3; do
+            if docker push "$BASE_IMAGE"; then
+              exit 0
+            fi
+            echo "Push attempt $attempt of 3 failed."
+            if [ "$attempt" -lt 3 ]; then
+              sleep 15
+            fi
+          done
+          exit 1
