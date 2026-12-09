@@ -1,0 +1,11 @@
+{
+    "BlockThirdPartyCookies": true,
+    "SafeBrowsingProtectionLevel": 1,
+    "NetworkPredictionOptions": 2,
+    "RestoreOnStartup": 1,
+    "HomepageIsNewTabPage": false,
+    "HomepageLocation": "https://www.google.com",
+    "ShowHomeButton": true,
+    "BookmarkBarEnabled": true,
+    "BackgroundModeEnabled": false
+}

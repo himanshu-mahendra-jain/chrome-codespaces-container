@@ -103,14 +103,16 @@ RUN curl -fsSL --retry 3 -o /etc/apt/keyrings/google-linux-signing-key.asc \
 
 COPY --chmod=755 start.sh /usr/local/bin/start.sh
 
-# Create the policy directory before copying the file into it. When COPY
+# Create the policy directories before copying files into them. When COPY
 # --chmod=644 has to create a directory, some BuildKit versions give that
-# directory mode 644 as well, and Chrome then cannot read the file in it.
-RUN mkdir -p /etc/opt/chrome/policies/managed
+# directory mode 644 as well, and Chrome then cannot read the files in it.
+RUN mkdir -p /etc/opt/chrome/policies/managed /etc/opt/chrome/policies/recommended
 
-# Chrome enforces the policies in this directory, and they show as locked in
-# its settings.
-COPY --chmod=644 chrome_policies.json /etc/opt/chrome/policies/managed/
+# Chrome reads its policies from these two directories. It enforces the ones
+# in "managed", and they show as locked in its settings. The ones in
+# "recommended" are defaults that the person using Chrome can change.
+COPY --chmod=644 chrome_policies_managed.json /etc/opt/chrome/policies/managed/
+COPY --chmod=644 chrome_policies_recommended.json /etc/opt/chrome/policies/recommended/
 COPY --chmod=644 novnc-index-redirect.html /usr/share/novnc/index.html
 COPY --chmod=644 openbox-autostart-chrome.sh /etc/xdg/openbox/autostart
 
