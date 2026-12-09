@@ -1,0 +1,8 @@
+{
+    "MetricsReportingEnabled": false,
+    "UrlKeyedAnonymizedDataCollectionEnabled": false,
+    "DefaultBrowserSettingEnabled": false,
+    "ExtensionDeveloperModeSettings": 0,
+    "HighEfficiencyModeEnabled": true,
+    "MemorySaverModeSavings": 1
+}

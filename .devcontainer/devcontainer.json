@@ -1,9 +1,14 @@
 {
+    "name": "Google Chrome",
     "build": {
         "dockerfile": "./Containerfile",
-        "context": "."
+        "context": ".",
+        "args": {
+            "BASE_IMAGE": "ghcr.io/himanshu-mahendra-jain/chrome-codespaces-container:base"
+        }
     },
     "overrideCommand": false,
+    "init": true,
     "runArgs": [
         "--shm-size=2g",
         "--tmpfs",
@@ -14,25 +19,20 @@
     "mounts": [
         "source=chrome-data,target=/home/chromer,type=volume"
     ],
-    "remoteEnv": {
-        "LANG": "C.UTF-8"
-    },
     "remoteUser": "chromer",
     "workspaceFolder": "/home/chromer",
     "containerUser": "chromer",
     "forwardPorts": [
-        6901,
-        5901
+        6901
     ],
     "portsAttributes": {
         "6901": {
             "label": "Google Chrome",
-            "onAutoForward": "ignore"
+            "onAutoForward": "openBrowserOnce"
         },
         "5901": {
-            "label": "VNC Server",
+            "label": "VNC, for use inside the container only",
             "onAutoForward": "ignore"
         }
-    },
-    "customizations": {}
+    }
 }
