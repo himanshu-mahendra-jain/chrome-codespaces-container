@@ -133,6 +133,10 @@ docker build --target base \
   --file .devcontainer/Containerfile .devcontainer
 ```
 
+## Disclaimer
+
+This project is not affiliated with, endorsed by or sponsored by Google or GitHub. Google and Chrome are trademarks of Google LLC, and GitHub is a trademark of GitHub, Inc.
+
 ## License
 
-This project is licensed under the [MIT License](LICENSE).
+This project is licensed under the [MIT License](LICENSE). The license covers the files in this repository only. Each build downloads Chrome from Google, and Google's terms apply to it.
