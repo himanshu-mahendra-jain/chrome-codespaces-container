@@ -39,9 +39,12 @@ on:
 permissions:
   contents: read
 
+# A new commit on a pull request cancels the run of the commit before it. A
+# run on main is never cancelled, because it may be pushing the base image.
+# The next run on main waits until it has finished.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # bash is named explicitly because GitHub then runs it with pipefail, so a
 # step fails when any command in a pipe fails. With no shell named, only the
