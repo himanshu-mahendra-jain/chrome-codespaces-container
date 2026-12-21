@@ -14,11 +14,14 @@
 name: Container test and base image publish
 
 on:
+  # Every pull request gets a run, whatever files it changes, so that the
+  # jobs "lint" and "test-and-publish" can be required for a merge into main.
+  # GitHub reports no check for a workflow that a path filter skipped, and a
+  # required check that is never reported keeps the pull request from
+  # merging.
   pull_request:
-    paths:
-      - .devcontainer/**
-      - tests/**
-      - .github/workflows/container-test-and-publish-base-image.yml
+  # A run on main pushes the base image, so a push starts one only when it
+  # changes a file that the image is built from or tested with.
   push:
     branches:
       - main

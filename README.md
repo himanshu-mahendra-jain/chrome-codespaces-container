@@ -116,7 +116,7 @@ chrome-codespaces-container/
 
 ## Testing a change
 
-The workflow runs on pull requests that touch `.devcontainer/` or `tests/`. To run the same test on your own machine you need Docker and Node.js:
+The workflow runs on every pull request. To run the same test on your own machine you need Docker and Node.js:
 
 ```bash
 npx @devcontainers/cli up --workspace-folder .
