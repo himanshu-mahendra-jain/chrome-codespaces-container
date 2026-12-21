@@ -123,7 +123,7 @@ npx @devcontainers/cli up --workspace-folder .
 tests/container-smoke-test.sh <container-id>
 ```
 
-The first command prints the container ID in its last line. The test stops, restarts and kills services inside the container, so point it at a container you don't mind losing.
+The first command prints the container ID in its last line. The test stops, restarts and kills services inside the container, and at the end it kills the container and builds a new one on the same volume. Point it at a container you don't mind losing, and remove the container and the `chrome-data` volume before you run the test again.
 
 The build starts from the published `base` image. If you changed the `base` stage, build it first under the name in `devcontainer.json`, and Docker uses your local image in place of the published one:
 

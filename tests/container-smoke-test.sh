@@ -4,19 +4,31 @@
 # Usage: tests/container-smoke-test.sh <container-id>
 #
 # Set DOCKER to change the docker command, for example DOCKER="sudo docker".
+# Set DEVCONTAINER to change the command of the dev container CLI, which is
+# "npx --yes @devcontainers/cli" when the variable is not set.
 # Exits 0 when every check passes, 1 otherwise.
 #
 # The checks stop and start the container, kill its services and reinstall
-# Chrome in it, so don't run this against a container you are using. The
+# Chrome in it, and the last ones kill it and build a new container on the
+# same volume. Don't run this against a container you are using. The new
 # container is left running.
+#
+# Each run needs a volume that no run has used before. The last checks kill
+# Chrome, and Chrome keeps the record of that in its profile until someone
+# answers "Restore pages?". The check for a clean exit fails on such a
+# profile.
 
 set -u
 
 container="${1:?usage: $0 <container-id>}"
 read -r -a docker_cmd <<<"${DOCKER:-docker}"
+read -r -a devcontainer_cmd <<<"${DEVCONTAINER:-npx --yes @devcontainers/cli}"
 failures=0
 
-readonly CHROME_PREFERENCES=/home/chromer/.config/google-chrome/Default/Preferences
+readonly CHROME_PROFILE=/home/chromer/.config/google-chrome
+readonly CHROME_PREFERENCES="$CHROME_PROFILE/Default/Preferences"
+# The rebuild checks write this file before the rebuild and read it after.
+readonly REBUILD_MARKER=/home/chromer/.container-smoke-test-rebuild-marker
 readonly X_SERVER="Xtigervnc "
 readonly WINDOW_MANAGER="/usr/bin/openbox "
 readonly NOVNC_PROXY="/usr/bin/python3 /usr/bin/websockify "
@@ -27,7 +39,8 @@ in_container() {
 }
 
 # check <name> <command...>: run the command and record the result. A failed
-# check also prints the last lines the command wrote, to show why it failed.
+# check also prints the last lines the command wrote, to show why it failed,
+# and check then returns 1.
 check() {
     local name="$1" output
     shift
@@ -37,6 +50,7 @@ check() {
         echo "FAIL  $name"
         [ -n "$output" ] && tail -n 15 <<<"$output" | sed 's/^/      /'
         failures=$((failures + 1))
+        return 1
     fi
 }
 
@@ -381,6 +395,89 @@ chrome_wrapper_survives_reinstall() {
         in_container grep -q -- --no-sandbox /usr/bin/google-chrome-stable
 }
 
+# Succeeds while a Chrome in this container has the profile open. Chrome
+# keeps a symbolic link named SingletonLock in its profile, which points at
+# "<hostname>-<pid>" of the Chrome that opened the profile.
+chrome_has_the_profile_open() {
+    # The single quotes are intended, as in pids_of.
+    # shellcheck disable=SC2016
+    in_container sh -c '
+        lock=$(readlink "$1/SingletonLock") || exit 1
+        [ "${lock%-*}" = "$(hostname)" ] &&
+            [ "$(cat "/proc/${lock##*-}/comm" 2>/dev/null)" = chrome ]' \
+        sh "$CHROME_PROFILE"
+}
+
+# Prints the folder that the dev container CLI started the container from.
+# The CLI stores the folder in a label of the container, and prints nothing
+# for a container that something else started.
+dev_container_folder() {
+    "${docker_cmd[@]}" inspect \
+        -f '{{index .Config.Labels "devcontainer.local_folder"}}' "$container"
+}
+
+# Prints the ID of the running container that the dev container CLI started
+# from the folder $1.
+dev_container_of_folder() {
+    "${docker_cmd[@]}" ps --quiet --no-trunc \
+        --filter "label=devcontainer.local_folder=$1"
+}
+
+# A rebuild makes a new container on the volume that holds /home/chromer.
+# When the old container was killed, Chrome could not remove its lock, so the
+# lock stays in the profile and names the old container's hostname. Chrome
+# refuses to open a profile with a lock from another host, and start.sh
+# removes the lock for that reason.
+#
+# This kills the container $1, which the dev container CLI started from the
+# folder $2, and lets the CLI build a new one in its place. Before the kill
+# it writes the container's ID to a file in the home directory, which shows
+# afterwards whether the new container has the same volume.
+container_is_killed_and_rebuilt() {
+    if [ -z "$2" ]; then
+        echo "the dev container CLI did not start this container, so it cannot rebuild it"
+        return 1
+    fi
+    if ! wait_for 15 chrome_has_the_profile_open; then
+        echo "Chrome has not opened the profile, so a kill would leave no lock in it"
+        return 1
+    fi
+    # The single quotes are intended, as in pids_of.
+    # shellcheck disable=SC2016
+    in_container sh -c 'echo "$1" >"$2"' sh "$1" "$REBUILD_MARKER" || return 1
+    "${docker_cmd[@]}" kill "$1" || return 1
+    "${devcontainer_cmd[@]}" up --workspace-folder "$2" --remove-existing-container
+}
+
+# Without --remove-existing-container the CLI starts the killed container
+# again. Its hostname is the one in Chrome's lock, so Chrome would open the
+# profile whether or not start.sh removed the lock, and the checks after this
+# one would prove nothing.
+rebuilt_container_is_not() {
+    [ -n "$container" ] && [ "$container" != "$1" ]
+}
+
+# Waits for Chrome to open the profile in the new container. When it does
+# not, the lock and the hostname are printed: a lock that names another host
+# is the one that the killed container left, and Chrome refuses a profile
+# with such a lock.
+chrome_opens_the_profile_after_the_rebuild() {
+    if ! wait_for 30 chrome_has_the_profile_open; then
+        echo "the lock in Chrome's profile points at: $(in_container readlink "$CHROME_PROFILE/SingletonLock" 2>&1)"
+        echo "the new container's hostname is: $(in_container hostname 2>&1)"
+        return 1
+    fi
+}
+
+# The file must hold the ID of the container $1, which the rebuild check
+# wrote into it. A file with other content is one that an earlier run left.
+home_directory_survived_the_rebuild_of() {
+    local written
+    written="$(in_container cat "$REBUILD_MARKER")" || return 1
+    in_container rm -f "$REBUILD_MARKER"
+    [ "$written" = "$1" ]
+}
+
 echo "== services"
 check "noVNC serves vnc.html on port 6901" wait_for 30 novnc_serves 127.0.0.1
 check "VNC answers on 127.0.0.1:5901" wait_for 30 vnc_answers_on 127.0.0.1
@@ -432,6 +529,29 @@ check "Chrome keeps its --no-sandbox wrapper after a reinstall" \
     chrome_wrapper_survives_reinstall
 check "the Openbox menu still lists Chrome once after the reinstall" \
     openbox_menu_lists_chrome_once
+
+echo "== rebuild"
+# The full ID is taken from Docker, because the argument can be a short ID or
+# a name, and the new container's ID is compared with it.
+old_container="$("${docker_cmd[@]}" inspect -f '{{.Id}}' "$container")"
+folder="$(dev_container_folder)"
+# The other checks look at the new container, so they run only when the
+# rebuild has made one.
+if check "the container is killed and the dev container CLI builds a new one" \
+    container_is_killed_and_rebuilt "$old_container" "$folder"; then
+    # check runs its command in a subshell, which cannot change $container,
+    # so the container that the folder has after the rebuild is looked up
+    # here.
+    container="$(dev_container_of_folder "$folder")"
+    check "the new container is not the killed one" \
+        rebuilt_container_is_not "$old_container"
+    check "Chrome opens the profile that the killed container left locked" \
+        chrome_opens_the_profile_after_the_rebuild
+    check "the desktop comes up in the new container" \
+        wait_for 60 desktop_is_up
+    check "a file in the home directory survived the rebuild" \
+        home_directory_survived_the_rebuild_of "$old_container"
+fi
 
 if [ "$failures" -gt 0 ]; then
     echo "$failures check(s) failed"

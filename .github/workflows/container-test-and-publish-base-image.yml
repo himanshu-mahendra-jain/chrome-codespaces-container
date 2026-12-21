@@ -46,6 +46,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# The dev container CLI's version is fixed so that a new release cannot
+# change a run. Dependabot does not update it, so it is raised by hand.
+env:
+  DEVCONTAINER_CLI: "@devcontainers/cli@0.93.0"
+
 # bash is named explicitly because GitHub then runs it with pipefail, so a
 # step fails when any command in a pipe fails. With no shell named, only the
 # last command of a pipe is checked.
@@ -112,11 +117,9 @@ jobs:
             --target base --tag "$BASE_IMAGE" \
             --file .devcontainer/Containerfile .devcontainer
 
-      # The CLI's version is fixed so that a new release cannot change a run.
-      # Dependabot does not update it, so it is raised by hand.
       - name: Start the dev container
         run: |
-          npx --yes @devcontainers/cli@0.93.0 up --workspace-folder . | tee "$RUNNER_TEMP/up.json"
+          npx --yes "$DEVCONTAINER_CLI" up --workspace-folder . | tee "$RUNNER_TEMP/up.json"
           echo "CONTAINER_ID=$(tail -n 1 "$RUNNER_TEMP/up.json" | jq -r .containerId)" >> "$GITHUB_ENV"
 
       # The image pushed at the end must be the one the smoke test checked.
@@ -133,12 +136,22 @@ jobs:
             *) echo "The dev container does not start with the layers of $BASE_IMAGE."; exit 1 ;;
           esac
 
+      # The test's last checks kill the container and build a new one.
+      # DEVCONTAINER makes them use the CLI version that started the first
+      # one.
       - name: Run the smoke test
+        env:
+          DEVCONTAINER: npx --yes ${{ env.DEVCONTAINER_CLI }}
         run: tests/container-smoke-test.sh "$CONTAINER_ID"
 
+      # The smoke test replaces the container, so CONTAINER_ID can name one
+      # that is gone. The CLI gives every container it starts the label
+      # devcontainer.local_folder, and that label finds the one that runs.
       - name: Show the start log
         if: failure()
-        run: docker exec "$CONTAINER_ID" cat /tmp/start.log || true
+        run: |
+          container="$(docker ps --quiet --filter label=devcontainer.local_folder)"
+          docker exec "$container" cat /tmp/start.log || true
 
       # A fork has the same devcontainer.json, so its BASE_IMAGE names the
       # image of the repository it was forked from, and the fork's token is
