@@ -14,11 +14,14 @@
 name: Container test and base image publish
 
 on:
+  # Every pull request gets a run, whatever files it changes, so that the
+  # jobs "lint" and "test-and-publish" can be required for a merge into main.
+  # GitHub reports no check for a workflow that a path filter skipped, and a
+  # required check that is never reported keeps the pull request from
+  # merging.
   pull_request:
-    paths:
-      - .devcontainer/**
-      - tests/**
-      - .github/workflows/container-test-and-publish-base-image.yml
+  # A run on main pushes the base image, so a push starts one only when it
+  # changes a file that the image is built from or tested with.
   push:
     branches:
       - main
@@ -36,9 +39,17 @@ on:
 permissions:
   contents: read
 
+# A new commit on a pull request cancels the run of the commit before it. A
+# run on main is never cancelled, because it may be pushing the base image.
+# The next run on main waits until it has finished.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# The dev container CLI's version is fixed so that a new release cannot
+# change a run. Dependabot does not update it, so it is raised by hand.
+env:
+  DEVCONTAINER_CLI: "@devcontainers/cli@0.93.0"
 
 # bash is named explicitly because GitHub then runs it with pipefail, so a
 # step fails when any command in a pipe fails. With no shell named, only the
@@ -58,10 +69,10 @@ jobs:
         with:
           persist-credentials: false
 
+      # find passes every script in the repository to shellcheck, so that a
+      # script added later is checked without a change to this step.
       - name: Check the shell scripts
-        run: |
-          shellcheck .devcontainer/start.sh tests/container-smoke-test.sh
-          shellcheck --shell=sh .devcontainer/openbox-autostart-chrome.sh
+        run: find . -name '*.sh' -not -path './.git/*' -exec shellcheck {} +
 
       - name: Check the Containerfile
         run: docker build --check --file .devcontainer/Containerfile .devcontainer
@@ -106,11 +117,9 @@ jobs:
             --target base --tag "$BASE_IMAGE" \
             --file .devcontainer/Containerfile .devcontainer
 
-      # The CLI's version is fixed so that a new release cannot change a run.
-      # Dependabot does not update it, so it is raised by hand.
       - name: Start the dev container
         run: |
-          npx --yes @devcontainers/cli@0.92.0 up --workspace-folder . | tee "$RUNNER_TEMP/up.json"
+          npx --yes "$DEVCONTAINER_CLI" up --workspace-folder . | tee "$RUNNER_TEMP/up.json"
           echo "CONTAINER_ID=$(tail -n 1 "$RUNNER_TEMP/up.json" | jq -r .containerId)" >> "$GITHUB_ENV"
 
       # The image pushed at the end must be the one the smoke test checked.
@@ -127,12 +136,22 @@ jobs:
             *) echo "The dev container does not start with the layers of $BASE_IMAGE."; exit 1 ;;
           esac
 
+      # The test's last checks kill the container and build a new one.
+      # DEVCONTAINER makes them use the CLI version that started the first
+      # one.
       - name: Run the smoke test
+        env:
+          DEVCONTAINER: npx --yes ${{ env.DEVCONTAINER_CLI }}
         run: tests/container-smoke-test.sh "$CONTAINER_ID"
 
+      # The smoke test replaces the container, so CONTAINER_ID can name one
+      # that is gone. The CLI gives every container it starts the label
+      # devcontainer.local_folder, and that label finds the one that runs.
       - name: Show the start log
         if: failure()
-        run: docker exec "$CONTAINER_ID" cat /tmp/start.log || true
+        run: |
+          container="$(docker ps --quiet --filter label=devcontainer.local_folder)"
+          docker exec "$container" cat /tmp/start.log || true
 
       # A fork has the same devcontainer.json, so its BASE_IMAGE names the
       # image of the repository it was forked from, and the fork's token is

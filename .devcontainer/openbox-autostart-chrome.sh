@@ -1,5 +1,7 @@
 # The Containerfile installs this file as /etc/xdg/openbox/autostart. Openbox
-# runs that file with sh when the desktop session starts.
+# runs that file with sh when the desktop session starts, so the file needs
+# no "#!" line. The next line tells shellcheck which shell to check it for.
+# shellcheck shell=sh
 #
 # The loop starts Chrome again whenever it exits. Closing the last tab makes
 # Chrome exit, and without the loop that would leave an empty desktop.
