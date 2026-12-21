@@ -64,10 +64,10 @@ jobs:
         with:
           persist-credentials: false
 
+      # find passes every script in the repository to shellcheck, so that a
+      # script added later is checked without a change to this step.
       - name: Check the shell scripts
-        run: |
-          shellcheck .devcontainer/start.sh tests/container-smoke-test.sh
-          shellcheck --shell=sh .devcontainer/openbox-autostart-chrome.sh
+        run: find . -name '*.sh' -not -path './.git/*' -exec shellcheck {} +
 
       - name: Check the Containerfile
         run: docker build --check --file .devcontainer/Containerfile .devcontainer
