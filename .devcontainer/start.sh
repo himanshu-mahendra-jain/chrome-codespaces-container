@@ -198,6 +198,20 @@ while true; do
     wait -n -p exited_pid "$x_pid" "$session_pid" "$novnc_pid"
     exit_status=$?
 
+    # The Openbox session ends as soon as the X server does, and bash can
+    # report the session first. The log has to name the service whose exit
+    # caused the restart, so when bash reports the session, the script gives
+    # a dying X server a moment to end and names it if it has. bash keeps the
+    # exit status of a child that has ended until wait asks for it.
+    if [ -n "$exited_pid" ] && [ "$exited_pid" = "$session_pid" ]; then
+        sleep 0.2
+        if ! kill -0 "$x_pid" 2>/dev/null; then
+            exited_pid=$x_pid
+            wait "$x_pid"
+            exit_status=$?
+        fi
+    fi
+
     log "the $(service_name "${exited_pid:-}") exited with status $exit_status, restarting all three"
     stop_services
 
