@@ -116,7 +116,7 @@ jobs:
       # Dependabot does not update it, so it is raised by hand.
       - name: Start the dev container
         run: |
-          npx --yes @devcontainers/cli@0.92.0 up --workspace-folder . | tee "$RUNNER_TEMP/up.json"
+          npx --yes @devcontainers/cli@0.93.0 up --workspace-folder . | tee "$RUNNER_TEMP/up.json"
           echo "CONTAINER_ID=$(tail -n 1 "$RUNNER_TEMP/up.json" | jq -r .containerId)" >> "$GITHUB_ENV"
 
       # The image pushed at the end must be the one the smoke test checked.
