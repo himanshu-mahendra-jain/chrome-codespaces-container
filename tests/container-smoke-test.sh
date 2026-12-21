@@ -423,7 +423,7 @@ dev_container_of_folder() {
         --filter "label=devcontainer.local_folder=$1"
 }
 
-# A rebuild makes a new container on the volume that holds /home/chromer.
+# A rebuild makes a new container on the volume that /home/chromer is on.
 # When the old container was killed, Chrome could not remove its lock, so the
 # lock stays in the profile and names the old container's hostname. Chrome
 # refuses to open a profile with a lock from another host, and start.sh
@@ -469,7 +469,7 @@ chrome_opens_the_profile_after_the_rebuild() {
     fi
 }
 
-# The file must hold the ID of the container $1, which the rebuild check
+# The file must contain the ID of the container $1, which the rebuild check
 # wrote into it. A file with other content is one that an earlier run left.
 home_directory_survived_the_rebuild_of() {
     local written
