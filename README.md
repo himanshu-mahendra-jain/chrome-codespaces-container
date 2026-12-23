@@ -26,6 +26,8 @@ Codespaces also tries to open that tab by itself when the codespace starts. A po
 - **Shows CJK text and emoji**: the Noto fonts for both are installed.
 - **Recovers from failures**: if the display server, the window manager or the noVNC proxy exits, all three restart.
 
+**No audio**: VNC carries the screen, the keyboard, the mouse and the clipboard, but no sound, so video plays silently. Xpra, which does carry sound, was tried in place of noVNC. The sound lagged behind the picture, and the container used more than twice the memory, so the project stays with noVNC.
+
 ## How it works
 
 The image is Debian (`stable-slim`) with Google Chrome from Google's apt repository. `.devcontainer/start.sh` is the container's main process. It starts three services and restarts all of them when one exits:
